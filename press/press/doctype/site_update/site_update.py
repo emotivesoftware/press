@@ -41,6 +41,22 @@ if TYPE_CHECKING:
 # Site Usage stores sizes in MB
 LARGE_DATABASE_SIZE_MB = 100 * 1024
 
+# Emotive: Custom Field (Check) on Team. A Custom Field keeps the fork free of schema changes.
+SKIP_UPDATE_BACKUPS_FIELD = "custom_skip_update_backups"
+
+
+def team_skips_update_backups(site: str) -> bool:
+	"""Emotive: True when the site's Team is flagged to never take the backup before a site update.
+
+	Set on the per-person QA teams, where the backup cost 4 to 5.5 minutes of every deploy.
+	For such a team the caller's skip_backups choice is ignored (see SiteUpdate.before_insert),
+	and a failed update is still moved back to its old bench (see handle_failure).
+	"""
+	if not frappe.get_meta("Team").has_field(SKIP_UPDATE_BACKUPS_FIELD):
+		return False
+	team = frappe.db.get_value("Site", site, "team")
+	return bool(team and frappe.db.get_value("Team", team, SKIP_UPDATE_BACKUPS_FIELD))
+
 
 class SiteUpdate(Document):
 	# begin: auto-generated types
@@ -238,6 +254,8 @@ class SiteUpdate(Document):
 
 	def before_insert(self):
 		self.backup_type = "Logical"
+		if team_skips_update_backups(self.site):
+			self.skipped_backups = 1
 		site: "Site" = frappe.get_doc("Site", self.site)
 		site.check_move_scheduled()
 		site.check_fatal_site_update()
@@ -1131,7 +1149,11 @@ def handle_failure(job: AgentJob, site_update: OngoingUpdate):
 		"cause_of_failure_is_resolved",
 		job.failed_because_of_agent_update or job.failed_because_of_incident,
 	)
-	if not frappe.db.get_value("Site Update", site_update.name, "skipped_backups"):
+	skipped_backups = frappe.db.get_value("Site Update", site_update.name, "skipped_backups")
+	if not skipped_backups or team_skips_update_backups(job.site):
+		# Emotive: a flagged team has no backup to restore, but the site is still moved back to
+		# its old bench and taken out of maintenance (trigger_recovery_job restores tables only
+		# when a backup was taken). The database keeps whatever the failed migrate had changed.
 		doc = SiteUpdate("Site Update", site_update.name)
 		doc.trigger_recovery_job()
 	else:
