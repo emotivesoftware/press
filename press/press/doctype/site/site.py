@@ -130,6 +130,8 @@ DOCTYPE_SERVER_TYPE_MAP = {
 ARCHIVE_AFTER_SUSPEND_DAYS = 21
 NOTIFY_BEFORE_ARCHIVAL_DAYS = 2
 CREATION_FAILURE_RETENTION_DAYS = 14
+# Emotive: Custom Field (Data) on Team, read by Site.validate_team_site_prefix.
+TEAM_SITE_PREFIX_FIELD = "custom_site_prefix"
 PRIVATE_BENCH_DOC = "https://docs.frappe.io/cloud/sites/move-site-to-private-bench"
 SERVER_SCRIPT_DISABLED_VERSION = (
 	15  # version from which server scripts were disabled on public benches. No longer set in site
@@ -516,6 +518,25 @@ class Site(Document, TagHelpers):
 
 	def validate_site_name(self):
 		validate_subdomain(self.subdomain)
+		self.validate_team_site_prefix()
+
+	def validate_team_site_prefix(self):
+		"""Emotive: a Team with a site prefix may only name its sites <prefix> or <prefix>-<something>.
+
+		The prefix is a Custom Field (Data) on Team, so the fork carries no schema change. It is set on the
+		per-person QA teams (qa-allen, qa-blaine, ...): the firewall lets each person's Relay reach
+		qa-<person>*.sbx sites by name, so a site named otherwise would be created and then be unreachable.
+		A Team with no prefix is not restricted.
+		"""
+		if not self.team or not frappe.get_meta("Team").has_field(TEAM_SITE_PREFIX_FIELD):
+			return
+		prefix = (frappe.db.get_value("Team", self.team, TEAM_SITE_PREFIX_FIELD) or "").strip().lower()
+		if not prefix or self.subdomain == prefix or self.subdomain.startswith(prefix + "-"):
+			return
+		frappe.throw(
+			f"Sites of this team must be named {prefix} or start with {prefix}- "
+			f"(for example {prefix}-carizma). Please choose a different subdomain."
+		)
 
 	def set_site_admin_password(self):
 		# set site.admin_password if doesn't exist
