@@ -15,7 +15,7 @@
 						:href="$team.doc.is_desk_user ? `/app/team/${$team.name}` : null"
 						target="_blank"
 					>
-						{{ $team.doc.user }}
+						{{ $team.doc.team_title || $team.doc.user }}
 					</component>
 				</div>
 			</div>
@@ -40,6 +40,9 @@
 				>
 					<div class="flex items-center space-x-2 px-0.5">
 						<span class="text-base text-ink-gray-8">
+							{{ team.team_title || team.user }}
+						</span>
+						<span v-if="team.team_title" class="text-sm text-ink-gray-5">
 							{{ team.user }}
 						</span>
 						<Button
@@ -130,6 +133,7 @@ export default {
 			return this.sortedTeams.filter(
 				(team) =>
 					team.user.toLowerCase().includes(query) ||
+					(team.team_title || '').toLowerCase().includes(query) ||
 					team.name.toLowerCase().includes(query),
 			);
 		},

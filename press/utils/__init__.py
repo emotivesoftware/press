@@ -262,7 +262,9 @@ def get_chat_bubble_config():
 
 def get_valid_teams_for_user(user):
 	teams = frappe.db.get_all("Team Member", filters={"user": user}, pluck="parent")
-	return frappe.db.get_all("Team", filters={"name": ("in", teams), "enabled": 1}, fields=["name", "user"])
+	return frappe.db.get_all(
+		"Team", filters={"name": ("in", teams), "enabled": 1}, fields=["name", "user", "team_title"]
+	)
 
 
 def is_user_part_of_team(user, team):
