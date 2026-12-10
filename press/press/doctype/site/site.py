@@ -132,6 +132,8 @@ NOTIFY_BEFORE_ARCHIVAL_DAYS = 2
 CREATION_FAILURE_RETENTION_DAYS = 14
 # Emotive: Custom Field (Data) on Team, read by Site.validate_team_site_prefix.
 TEAM_SITE_PREFIX_FIELD = "custom_site_prefix"
+# Emotive: site names the firewall admits by name. Only a Team whose prefix matches may use one.
+RESERVED_SITE_NAMESPACE = "qa-"
 PRIVATE_BENCH_DOC = "https://docs.frappe.io/cloud/sites/move-site-to-private-bench"
 SERVER_SCRIPT_DISABLED_VERSION = (
 	15  # version from which server scripts were disabled on public benches. No longer set in site
@@ -521,22 +523,40 @@ class Site(Document, TagHelpers):
 		self.validate_team_site_prefix()
 
 	def validate_team_site_prefix(self):
-		"""Emotive: a Team with a site prefix may only name its sites <prefix> or <prefix>-<something>.
+		"""Emotive: the site name is an access control, so who may use which name is checked here.
 
-		The prefix is a Custom Field (Data) on Team, so the fork carries no schema change. It is set on the
-		per-person QA teams (qa-allen, qa-blaine, ...): the firewall lets each person's Relay reach
-		qa-<person>*.sbx sites by name, so a site named otherwise would be created and then be unreachable.
-		A Team with no prefix is not restricted.
+		The firewall lets each person's workspace reach qa-<person>*.sbx sites, and the capture hosts reach
+		every qa-* site, by NAME. The prefix is a Custom Field (Data) on Team, so the fork carries no schema
+		change. It is set on the per-person QA teams (qa-allen, qa-blaine, ...).
+
+		- A Team with a prefix may only name its sites <prefix> or <prefix>-<something>.
+		- A Team with no prefix may not take a name that belongs to a prefixed Team, nor any other name
+		in the reserved qa- namespace. Any other name is free.
 		"""
 		if not self.team or not frappe.get_meta("Team").has_field(TEAM_SITE_PREFIX_FIELD):
 			return
+		subdomain = (self.subdomain or "").lower()
 		prefix = (frappe.db.get_value("Team", self.team, TEAM_SITE_PREFIX_FIELD) or "").strip().lower()
-		if not prefix or self.subdomain == prefix or self.subdomain.startswith(prefix + "-"):
-			return
-		frappe.throw(
-			f"Sites of this team must be named {prefix} or start with {prefix}- "
-			f"(for example {prefix}-carizma). Please choose a different subdomain."
-		)
+		if prefix:
+			if subdomain == prefix or subdomain.startswith(prefix + "-"):
+				return
+			frappe.throw(
+				f"Sites of this team must be named {prefix} or start with {prefix}- "
+				f"(for example {prefix}-carizma). Please choose a different subdomain."
+			)
+		owned = [
+			(p or "").strip().lower()
+			for p in frappe.get_all(
+				"Team", filters={TEAM_SITE_PREFIX_FIELD: ("is", "set")}, pluck=TEAM_SITE_PREFIX_FIELD
+			)
+		]
+		if subdomain.startswith(RESERVED_SITE_NAMESPACE) or any(
+			subdomain == p or subdomain.startswith(p + "-") for p in owned if p
+		):
+			frappe.throw(
+				f"Site names starting with {RESERVED_SITE_NAMESPACE} belong to the per-person QA teams. "
+				"Create the site under your own QA team, or choose a different subdomain."
+			)
 
 	def set_site_admin_password(self):
 		# set site.admin_password if doesn't exist
