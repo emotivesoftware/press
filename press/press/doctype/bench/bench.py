@@ -52,7 +52,9 @@ FINAL_STATES = ["Active", "Broken", "Archived"]
 RETRYABLE_ERROR_PATTERNS = ["TLS handshake timeout", "Retrying in 10 seconds"]
 BENCH_QUEUE_EXECUTION_LOCK_KEY = "process_bench_queue_lock"
 
-EMPTY_BENCH_COURTESY_DAYS = 3
+# Emotive fork: upstream is 3. A per-person QA bench often sits empty for a few days before its
+# owner restores a site (IT-542).
+EMPTY_BENCH_COURTESY_DAYS = 7
 
 MAX_GUNICORN_WORKERS = 36
 MIN_GUNICORN_WORKERS = 2
