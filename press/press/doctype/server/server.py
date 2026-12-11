@@ -80,6 +80,18 @@ from typing import Literal, TypedDict
 
 from frappe.query_builder.functions import Count
 
+# Emotive: agent RQ workers per server. Press writes this into the agent's config on every
+# playbook run (setup, proxy IP, rename); a hard-coded "2" here would undo a raised value.
+AGENT_WORKERS_FIELD = "custom_agent_workers"
+
+
+def get_agent_workers(server) -> str:
+	if frappe.get_meta(server.doctype).has_field(AGENT_WORKERS_FIELD):
+		workers = frappe.utils.cint(server.get(AGENT_WORKERS_FIELD))
+		if workers > 0:
+			return str(workers)
+	return "2"
+
 
 class BenchInfoType(TypedDict):
 	name: str
@@ -807,7 +819,7 @@ class BaseServer(Document, TagHelpers):
 					"server": self.name,
 					"private_ip": self.private_ip,
 					"proxy_ip": self.get_proxy_ip(),
-					"workers": "2",
+					"workers": get_agent_workers(self),
 					"agent_password": agent_password,
 					"agent_repository_url": agent_repository_url,
 					"agent_branch": agent_branch,
@@ -3398,7 +3410,7 @@ class Server(BaseServer):
 					"server": self.name,
 					"private_ip": self.private_ip,
 					"proxy_ip": self.get_proxy_ip(),
-					"workers": "2",
+					"workers": get_agent_workers(self),
 					"agent_password": agent_password,
 					"agent_repository_url": agent_repository_url,
 					"agent_branch": agent_branch,
@@ -3549,7 +3561,7 @@ class Server(BaseServer):
 				variables={
 					"server": self.name,
 					"proxy_ip": self.get_proxy_ip(),
-					"workers": "2",
+					"workers": get_agent_workers(self),
 					"agent_password": agent_password,
 				},
 			)
@@ -3703,7 +3715,7 @@ class Server(BaseServer):
 					"server": self.name,
 					"private_ip": self.private_ip,
 					"proxy_ip": self.get_proxy_ip(),
-					"workers": "2",
+					"workers": get_agent_workers(self),
 					"agent_password": agent_password,
 					"agent_repository_url": agent_repository_url,
 					"monitoring_password": monitoring_password,
