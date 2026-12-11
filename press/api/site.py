@@ -2406,6 +2406,10 @@ def get_trial_plan():
 	return frappe.db.get_value("Press Settings", None, "press_trial_plan")
 
 
+# Seconds a multipart part upload link stays valid (12 h).
+MULTIPART_LINK_EXPIRY = 12 * 3600
+
+
 @frappe.whitelist()
 def get_upload_link(file, parts=1):
 	upload_bucket_details = frappe.db.get_values(
@@ -2434,6 +2438,9 @@ def get_upload_link(file, parts=1):
 			signed_urls = []
 			response = s3_client.create_multipart_upload(Bucket=bucket_name, Key=object_name)
 
+			# A multi-GB upload can outlast the usual link expiry: the browser only
+			# reaches the last parts hours after it asked for the links.
+			part_expiration = max(expiration, MULTIPART_LINK_EXPIRY)
 			for count in range(parts):
 				signed_url = s3_client.generate_presigned_url(
 					ClientMethod="upload_part",
@@ -2443,6 +2450,7 @@ def get_upload_link(file, parts=1):
 						"UploadId": response.get("UploadId"),
 						"PartNumber": count + 1,
 					},
+					ExpiresIn=part_expiration,
 				)
 				signed_urls.append(signed_url)
 
@@ -2468,7 +2476,8 @@ def multipart_exit(file, id, action, parts=None):
 			"remote_secret_access_key",
 			raise_exception=False,
 		),
-		region_name="ap-south-1",
+		# Same region as get_upload_link; upstream hard-coded Frappe Cloud's ap-south-1.
+		region_name=frappe.db.get_single_value("Press Settings", "region_name") or "ap-south-1",
 	)
 	if action == "abort":
 		response = s3_client.abort_multipart_upload(Bucket=bucket_name, Key=file, UploadId=id)
