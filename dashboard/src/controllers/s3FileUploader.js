@@ -157,26 +157,35 @@ export default class S3FileUploader {
 
 		const etags = new Array(parts);
 		let next = 0;
+		let failure = null;
 		const worker = async () => {
-			while (next < parts) {
+			while (next < parts && !failure) {
 				const index = next++;
 				const start = index * partSize;
 				const blob = file.slice(start, Math.min(start + partSize, file.size));
-				etags[index] = await this.putPartWithRetry(
-					link.signed_urls[index],
-					blob,
-					(bytes) => {
-						loaded[index] = bytes;
-						report();
-					},
-				);
+				try {
+					etags[index] = await this.putPartWithRetry(
+						link.signed_urls[index],
+						blob,
+						(bytes) => {
+							loaded[index] = bytes;
+							report();
+						},
+					);
+				} catch (e) {
+					failure = failure || e; // the other workers stop at their next part
+				}
 			}
 		};
 
+		// Wait for every worker, so no part is still in flight when we abort:
+		// a part that lands after an abort can leave the upload behind on S3.
+		await Promise.allSettled(
+			Array.from({ length: Math.min(CONCURRENT_PARTS, parts) }, worker),
+		);
+
 		try {
-			await Promise.all(
-				Array.from({ length: Math.min(CONCURRENT_PARTS, parts) }, worker),
-			);
+			if (failure) throw failure;
 			await call('press.api.site.multipart_exit', {
 				file: key,
 				id: uploadId,
@@ -186,7 +195,6 @@ export default class S3FileUploader {
 				),
 			});
 		} catch (e) {
-			next = parts; // stop the other workers picking up new parts
 			this.trigger('error');
 			try {
 				await call('press.api.site.multipart_exit', {
