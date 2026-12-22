@@ -25,7 +25,7 @@ from press.press.doctype.bench_shell_log.bench_shell_log import (
 	ExecuteResult,
 	create_bench_shell_log,
 )
-from press.press.doctype.site.site import Site
+from press.press.doctype.site.site import TEAM_SITE_PREFIX_FIELD, Site
 from press.runner import Ansible
 from press.utils import (
 	SupervisorProcess,
@@ -55,6 +55,33 @@ BENCH_QUEUE_EXECUTION_LOCK_KEY = "process_bench_queue_lock"
 # Emotive fork: upstream is 3. A per-person QA bench often sits empty for a few days before its
 # owner restores a site (IT-542).
 EMPTY_BENCH_COURTESY_DAYS = 7
+
+
+def release_groups_kept_when_empty() -> set[str]:
+	"""Emotive fork: release groups whose empty bench is never archived for being empty.
+
+	These are the groups of teams that have a site prefix, i.e. the per-person QA teams. Such a team is
+	set up before its owner restores anything, and may sit without a site for weeks; archiving its
+	only bench leaves the owner with nothing to create a site on (IT-542). Only the newest Active
+	bench of such a group is kept; an older one is archived as before (see is_kept_when_empty).
+	"""
+	if not frappe.get_meta("Team").has_field(TEAM_SITE_PREFIX_FIELD):
+		return set()
+	teams = frappe.get_all("Team", {TEAM_SITE_PREFIX_FIELD: ("is", "set")}, pluck="name")
+	if not teams:
+		return set()
+	return set(frappe.get_all("Release Group", {"team": ("in", teams)}, pluck="name"))
+
+
+def is_kept_when_empty(bench, kept_groups: set[str]) -> bool:
+	"""Emotive fork: True for the newest Active bench of a group in kept_groups."""
+	group = bench.get("group")
+	if not group or group not in kept_groups:
+		return False
+	return not frappe.db.exists(
+		"Bench", {"group": group, "status": "Active", "creation": (">", bench.creation)}
+	)
+
 
 MAX_GUNICORN_WORKERS = 36
 MIN_GUNICORN_WORKERS = 2
@@ -1577,6 +1604,7 @@ def archive_obsolete_benches(group: str | None = None, server: str | None = None
 
 class BenchesToArchive(frappe._dict):
 	name: str
+	group: str
 	candidate: str
 	creation: DF.Datetime
 	public: bool
@@ -1584,11 +1612,16 @@ class BenchesToArchive(frappe._dict):
 
 
 def archive_obsolete_benches_for_server(benches: Iterable[BenchesToArchive]):
+	kept_when_empty = release_groups_kept_when_empty()
 	for bench in benches:
 		# If the bench is a private one and has been created more than EMPTY_BENCH_COURTESY_DAYS ago,
 		# then we can attempt to archive it.
-		if not (bench.public or bench.central_bench) and bench.creation < frappe.utils.add_days(
-			None, -EMPTY_BENCH_COURTESY_DAYS
+		# Emotive fork: not for the newest bench of a QA team's group (see is_kept_when_empty); that
+		# bench goes on to the superseded-bench rule below, which leaves the most recent bench alone.
+		if (
+			not (bench.public or bench.central_bench)
+			and not is_kept_when_empty(bench, kept_when_empty)
+			and bench.creation < frappe.utils.add_days(None, -EMPTY_BENCH_COURTESY_DAYS)
 		):
 			try_archive(bench.name)
 			continue
